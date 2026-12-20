@@ -1,9 +1,10 @@
-// AIPed v0.2 - plugin AML untuk GTA SA Android
+// AIPed v0.3 - plugin AML untuk GTA SA Android
 // Perintah (satu baris) di file perintah:
 //   id=1 anim=handsup block=ped flags=0 via=task hold=1 lock=1 time=-1
 // via=task : animasi dipasang sebagai task (bertahan)
 // via=blend: cara lama (BlendAnimation langsung)
 // Perintah dijalankan hanya kalau nilai id berubah.
+// Perintah yang sudah ada saat game dimuat diabaikan.
 // STATUS: BELUM DIUJI.
 
 #include <mod/amlmod.h>
@@ -14,8 +15,9 @@
 #include <string.h>
 #include <stdarg.h>
 #include <stdint.h>
+#include <sys/mman.h>
 
-MYMODCFG(net.user.aiped, AIPed, 0.2, Kamu)
+MYMODCFG(net.user.aiped, AIPed, 0.3, Kamu)
 
 #define CMD_FILE  "/sdcard/Android_unprotected/data/com.rockstargames.gtasa/configs/aiped_cmd.txt"
 #define LOG_FILE  "/sdcard/Android_unprotected/data/com.rockstargames.gtasa/configs/aiped_log.txt"
@@ -67,6 +69,13 @@ static bool Field(const char* line, const char* key, char* out, size_t n)
     return i > 0;
 }
 
+// Cek apakah alamat berada di halaman memori yang dipetakan (aman dibaca)
+static bool Readable(uintptr_t p)
+{
+    unsigned char v;
+    return mincore((void*)(p & ~(uintptr_t)4095), 4096, &v) == 0;
+}
+
 // Cari pointer CPedIntelligence: objek yang field pertamanya menunjuk balik ke ped
 static void* FindIntelligence(void* ped)
 {
@@ -76,6 +85,7 @@ static void* FindIntelligence(void* ped)
     {
         uintptr_t p = *(uintptr_t*)(base + off);
         if (p < 0x10000 || p >= 0xC0000000 || (p & 3)) continue;
+        if (!Readable(p)) continue;
         if (*(uintptr_t*)p == base)
         {
             Log("intelligence ketemu di offset 0x%x", (unsigned)off);
@@ -105,6 +115,9 @@ DECL_HOOKv(PlayerProcessControl, void* self)
 
     if (!Field(line, "id=", sId, sizeof(sId))) return;
     int id = atoi(sId);
+
+    static bool firstRead = true;
+    if (firstRead) { firstRead = false; lastId = id; Log("perintah lama id=%d diabaikan", id); return; }
     if (id == lastId) return;
     lastId = id;
 
@@ -132,6 +145,7 @@ DECL_HOOKv(PlayerProcessControl, void* self)
     if (!TaskNew || !RunAnimCtor || !AddTaskTemp)
     { Log("id=%d: fungsi task tidak tersedia", id); return; }
 
+    Log("id=%d: mencari intelligence", id);
     void* intel = FindIntelligence(self);
     if (!intel) { Log("id=%d: intelligence tidak ketemu", id); return; }
 
@@ -175,7 +189,7 @@ extern "C" void OnModLoad()
     RunAnimCtor       = (RunAnimCtor_t)aCtor;
     AddTaskTemp       = (AddTaskTemp_t)aAdd;
 
-    Log("AIPed v0.2 aktif (taskNew=%u ctor=%u addTask=%u)",
+    Log("AIPed v0.3 aktif (taskNew=%u ctor=%u addTask=%u)",
         (unsigned)aNew, (unsigned)aCtor, (unsigned)aAdd);
     HOOK(PlayerProcessControl, aProc);
 }
