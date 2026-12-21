@@ -1,6 +1,7 @@
-// AIPed v0.4 - plugin AML untuk GTA SA Android
+// AIPed v0.5 - plugin AML untuk GTA SA Android
 // Perintah (satu baris) di file perintah:
-//   id=1 anim=cower block=ped flags=0 via=task hold=1 lock=1 time=-1 target=near radius=20
+//   id=1 anim=cower block=ped flags=0 via=task hold=1 lock=1 time=-1 target=near radius=20 say=0
+// say=<angka> : memutar suara ucapan bawaan ped (ID frasa), boleh tanpa anim=
 // target=player (default) : CJ
 // target=near             : ped terdekat dari CJ dalam radius (meter)
 // Perintah dijalankan hanya kalau nilai id berubah.
@@ -18,7 +19,7 @@
 #include <math.h>
 #include <sys/mman.h>
 
-MYMODCFG(net.user.aiped, AIPed, 0.4, Kamu)
+MYMODCFG(net.user.aiped, AIPed, 0.5, Kamu)
 
 #define CMD_FILE  "/sdcard/Android_unprotected/data/com.rockstargames.gtasa/configs/aiped_cmd.txt"
 #define LOG_FILE  "/sdcard/Android_unprotected/data/com.rockstargames.gtasa/configs/aiped_log.txt"
@@ -39,6 +40,7 @@ typedef void* (*BlendAnimation_t)(void*, void*, int, float);
 typedef void* (*TaskNew_t)(unsigned int);
 typedef void  (*RunAnimCtor_t)(void*, const char*, const char*, int, float, int, bool, bool, bool, bool);
 typedef void  (*AddTaskTemp_t)(void*, void*, bool);
+typedef void  (*Say_t)(void*, unsigned short, unsigned int, float, unsigned char, unsigned char, unsigned char);
 
 static void* hGTASA = nullptr;
 static GetAnimationBlock_t GetAnimationBlock = nullptr;
@@ -47,6 +49,7 @@ static BlendAnimation_t    BlendAnimation    = nullptr;
 static TaskNew_t           TaskNew           = nullptr;
 static RunAnimCtor_t       RunAnimCtor       = nullptr;
 static AddTaskTemp_t       AddTaskTemp       = nullptr;
+static Say_t               PedSay            = nullptr;
 
 static int lastId = -1;
 static int frameCounter = 0;
@@ -181,7 +184,7 @@ DECL_HOOKv(PlayerProcessControl, void* self)
 
     char sId[16] = {0}, anim[64] = {0}, block[32] = "ped";
     char sFlags[16] = {0}, sVia[16] = "task", sHold[8] = {0}, sTime[16] = {0}, sLock[8] = {0};
-    char sTarget[16] = "player", sRadius[16] = {0};
+    char sTarget[16] = "player", sRadius[16] = {0}, sSay[16] = {0};
 
     if (!Field(line, "id=", sId, sizeof(sId))) return;
     int id = atoi(sId);
@@ -191,7 +194,7 @@ DECL_HOOKv(PlayerProcessControl, void* self)
     if (id == lastId) return;
     lastId = id;
 
-    if (!Field(line, "anim=", anim, sizeof(anim))) { Log("id=%d: anim kosong", id); return; }
+    bool hasAnim = Field(line, "anim=", anim, sizeof(anim));
     Field(line, "block=", block, sizeof(block));
     Field(line, "via=", sVia, sizeof(sVia));
     Field(line, "target=", sTarget, sizeof(sTarget));
@@ -200,6 +203,7 @@ DECL_HOOKv(PlayerProcessControl, void* self)
     int timeMs = Field(line, "time=",  sTime,  sizeof(sTime))  ? atoi(sTime)  : -1;
     int lock   = Field(line, "lock=",  sLock,  sizeof(sLock))  ? atoi(sLock)  : 1;
     float radius = Field(line, "radius=", sRadius, sizeof(sRadius)) ? (float)atof(sRadius) : 20.0f;
+    int say = Field(line, "say=", sSay, sizeof(sSay)) ? atoi(sSay) : -1;
 
     void* target = self;
     if (strcmp(sTarget, "near") == 0)
@@ -209,6 +213,19 @@ DECL_HOOKv(PlayerProcessControl, void* self)
         if (!target) { Log("id=%d: tidak ada ped dalam radius %.1f", id, radius); return; }
         Log("id=%d: ped terdekat jarak %.1f m", id, dist);
     }
+
+    if (say >= 0)
+    {
+        if (!PedSay) Log("id=%d: CPed::Say tidak tersedia", id);
+        else
+        {
+            Log("id=%d: say %d", id, say);
+            PedSay(target, (unsigned short)say, 0, 1.0f, 0, 0, 0);
+            Log("id=%d: say selesai", id);
+        }
+    }
+
+    if (!hasAnim) { if (say < 0) Log("id=%d: anim kosong", id); return; }
 
     if (strcmp(sVia, "blend") == 0)
     {
@@ -256,6 +273,7 @@ extern "C" void OnModLoad()
     uintptr_t aNew   = aml->GetSym(hGTASA, "_ZN5CTasknwEj");
     uintptr_t aCtor  = aml->GetSym(hGTASA, "_ZN23CTaskSimpleRunNamedAnimC1EPKcS1_ifibbbb");
     uintptr_t aAdd   = aml->GetSym(hGTASA, "_ZN16CPedIntelligence24AddTaskEventResponseTempEP5CTaskb");
+    uintptr_t aSay   = aml->GetSym(hGTASA, "_ZN4CPed3SayEtjfhhh");
 
     if (!aBlock || !aAnim || !aBlend || !aProc)
     {
@@ -270,9 +288,10 @@ extern "C" void OnModLoad()
     TaskNew           = (TaskNew_t)aNew;
     RunAnimCtor       = (RunAnimCtor_t)aCtor;
     AddTaskTemp       = (AddTaskTemp_t)aAdd;
+    PedSay            = (Say_t)aSay;
 
-    Log("AIPed v0.4 aktif (taskNew=%u ctor=%u addTask=%u pedProc=%u)",
-        (unsigned)aNew, (unsigned)aCtor, (unsigned)aAdd, (unsigned)aPedP);
+    Log("AIPed v0.5 aktif (taskNew=%u ctor=%u addTask=%u pedProc=%u say=%u)",
+        (unsigned)aNew, (unsigned)aCtor, (unsigned)aAdd, (unsigned)aPedP, (unsigned)aSay);
     HOOK(PlayerProcessControl, aProc);
     if (aPedP) HOOK(PedProcessControl, aPedP);
     else Log("CPed::ProcessControl tidak ketemu: target=near tidak bisa dipakai");
