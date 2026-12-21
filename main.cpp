@@ -1,4 +1,4 @@
-// AIPed v0.5 - plugin AML untuk GTA SA Android
+// AIPed v0.5.1 - plugin AML untuk GTA SA Android
 // Perintah (satu baris) di file perintah:
 //   id=1 anim=cower block=ped flags=0 via=task hold=1 lock=1 time=-1 target=near radius=20 say=0
 // say=<angka> : memutar suara ucapan bawaan ped (ID frasa), boleh tanpa anim=
@@ -161,6 +161,19 @@ static void* FindIntelligence(void* ped)
     return nullptr;
 }
 
+static int sayLogCount = 0;
+DECL_HOOKv(AddSayEventHook, void* self, int a, short b, unsigned int c, float d,
+           unsigned char e, unsigned char f2, unsigned char g)
+{
+    if (sayLogCount < 600)
+    {
+        sayLogCount++;
+        Log("AddSayEvent: a=%d phrase=%d delay=%u vol=%.2f flags=%d,%d,%d",
+            a, (int)b, c, d, (int)e, (int)f2, (int)g);
+    }
+    AddSayEventHook(self, a, b, c, d, e, f2, g);
+}
+
 DECL_HOOKv(PedProcessControl, void* self)
 {
     PedProcessControl(self);
@@ -274,6 +287,7 @@ extern "C" void OnModLoad()
     uintptr_t aCtor  = aml->GetSym(hGTASA, "_ZN23CTaskSimpleRunNamedAnimC1EPKcS1_ifibbbb");
     uintptr_t aAdd   = aml->GetSym(hGTASA, "_ZN16CPedIntelligence24AddTaskEventResponseTempEP5CTaskb");
     uintptr_t aSay   = aml->GetSym(hGTASA, "_ZN4CPed3SayEtjfhhh");
+    uintptr_t aAddSay = aml->GetSym(hGTASA, "_ZN23CAEPedSpeechAudioEntity11AddSayEventEisjfhhh");
 
     if (!aBlock || !aAnim || !aBlend || !aProc)
     {
@@ -290,9 +304,11 @@ extern "C" void OnModLoad()
     AddTaskTemp       = (AddTaskTemp_t)aAdd;
     PedSay            = (Say_t)aSay;
 
-    Log("AIPed v0.5 aktif (taskNew=%u ctor=%u addTask=%u pedProc=%u say=%u)",
+    Log("AIPed v0.5.1 aktif (taskNew=%u ctor=%u addTask=%u pedProc=%u say=%u)",
         (unsigned)aNew, (unsigned)aCtor, (unsigned)aAdd, (unsigned)aPedP, (unsigned)aSay);
     HOOK(PlayerProcessControl, aProc);
+    if (aAddSay) { HOOK(AddSayEventHook, aAddSay); Log("pencatat AddSayEvent aktif"); }
+    else Log("AddSayEvent tidak ketemu: pencatat suara tidak aktif");
     if (aPedP) HOOK(PedProcessControl, aPedP);
     else Log("CPed::ProcessControl tidak ketemu: target=near tidak bisa dipakai");
 }
